@@ -171,7 +171,8 @@ CREATE TABLE IF NOT EXISTS supplier_performance (
     FOREIGN KEY (order_id) REFERENCES purchase_orders(id) ON DELETE SET NULL
 );
 
--- Insert default admin user (password: admin123)
+-- First admin account. It starts LOCKED: no password matches it.
+-- Set one with:  node scripts/reset-admin-password.js admin
 INSERT INTO users (username, email, password, full_name, role, is_active)
-VALUES ('admin', 'admin@risha.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'Admin', 'admin', TRUE)
+VALUES ('admin', 'admin@risha.com', 'locked', 'Admin', 'admin', TRUE)
 ON DUPLICATE KEY UPDATE id=id;
