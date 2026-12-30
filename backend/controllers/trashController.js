@@ -7,10 +7,12 @@ const Product = require('../models/Product');
 const Supplier = require('../models/Supplier');
 const logAudit = require('../services/audit');
 
-// the latest delete in the Activity log for a record: when, and by whom
+// the latest delete in the Activity log for a record: when, and by whom.
+// Joined to a grouped list, because TiDB takes no subquery inside ON.
 const DELETED_BY = (table, alias) => `
-    LEFT JOIN audit_logs d ON d.id = (SELECT MAX(a.id) FROM audit_logs a
-        WHERE a.table_name = '${table}' AND a.record_id = ${alias}.id AND a.action IN ('delete', 'update'))
+    LEFT JOIN (SELECT a.record_id, MAX(a.id) AS id FROM audit_logs a
+        WHERE a.table_name = '${table}' AND a.action IN ('delete', 'update') GROUP BY a.record_id) ld ON ld.record_id = ${alias}.id
+    LEFT JOIN audit_logs d ON d.id = ld.id
     LEFT JOIN users du ON du.id = d.user_id`;
 
 exports.getTrash = async (req, res) => {

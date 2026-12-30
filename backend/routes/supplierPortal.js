@@ -150,10 +150,10 @@ router.get('/products', async (req, res) => {
                  GROUP BY pi.product_id) ord ON ord.product_id = p.id
              LEFT JOIN price_proposals pp ON pp.product_id = p.id AND pp.supplier_id = p.supplier_id AND pp.status = 'pending'
              -- the last decision on this product's price, shown when it was a no
-             LEFT JOIN price_proposals dp ON dp.id = (
-                 SELECT d.id FROM price_proposals d
-                 WHERE d.product_id = p.id AND d.supplier_id = p.supplier_id AND d.status IN ('approved', 'rejected')
-                 ORDER BY d.decided_at DESC, d.id DESC LIMIT 1) AND dp.status = 'rejected'
+             LEFT JOIN (
+                 SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.product_id, d.supplier_id ORDER BY d.decided_at DESC, d.id DESC) AS latest
+                 FROM price_proposals d WHERE d.status IN ('approved', 'rejected')
+             ) dp ON dp.product_id = p.id AND dp.supplier_id = p.supplier_id AND dp.latest = 1 AND dp.status = 'rejected'
              LEFT JOIN users du ON du.id = dp.decided_by
              WHERE p.supplier_id = ? AND p.is_active = TRUE
              ORDER BY p.name`, [req.supplier.id, req.supplier.id]);

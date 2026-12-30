@@ -343,7 +343,8 @@ class Product {
              FROM products p
              LEFT JOIN categories c ON c.id = p.category_id
              LEFT JOIN suppliers s ON s.id = p.supplier_id
-             LEFT JOIN audit_logs d ON d.id = (SELECT MAX(a.id) FROM audit_logs a WHERE a.table_name = 'products' AND a.record_id = p.id AND a.action = 'delete')
+             LEFT JOIN (SELECT a.record_id, MAX(a.id) AS id FROM audit_logs a WHERE a.table_name = 'products' AND a.action = 'delete' GROUP BY a.record_id) ld ON ld.record_id = p.id
+             LEFT JOIN audit_logs d ON d.id = ld.id
              LEFT JOIN users u ON u.id = d.user_id
              WHERE p.is_active = FALSE AND p.purged_at IS NULL
              ORDER BY deleted_at DESC
