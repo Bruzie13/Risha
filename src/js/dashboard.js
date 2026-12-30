@@ -2,6 +2,8 @@ let expirationData = null;
 
 window.addEventListener('load', async () => {
     if (!isAuthenticated()) { window.location.href = 'login.html'; return; }
+    // the opening movement plays once; see dash-opening / dash-opened in system.css
+    document.body.classList.add('dash-opening');
     renderGreeting();
     await loadUserInfo();
     await loadDashboardStats();
@@ -13,6 +15,7 @@ window.addEventListener('load', async () => {
     await loadRecentSales();
     await loadRecentPOs();
     await loadLowStockAlerts();
+    setTimeout(() => document.body.classList.replace('dash-opening', 'dash-opened'), 1000);
     watchThemeForCharts();
     if (typeof setInterval !== 'undefined') {
         setInterval(refreshDashboard, 30000);
@@ -87,11 +90,11 @@ async function loadDayBrief() {
         const sep = '<span class="brief-sep">·</span>';
         const salesPart = txns > 0
             ? `<strong>${formatNumber(txns)}</strong> sale${txns === 1 ? '' : 's'} rung up${sep}<strong>${formatCurrency(revenue)}</strong> in the till`
-            : 'no sales yet — register is warmed up';
+            : 'no sales yet today';
         // the count opens what needs attention and what to do about it (UAT part 4, A2)
         const attentionPart = attention > 0
             ? `${sep}<button type="button" class="brief-link" onclick="openAttention()" title="See which items, and what to do"><strong class="brief-alert">${formatNumber(attention)}</strong> item${attention === 1 ? '' : 's'} need${attention === 1 ? 's' : ''} attention ›</button>`
-            : `${sep}shelves looking good`;
+            : `${sep}nothing needs attention`;
         el.innerHTML = `${shift}${sep}${salesPart}${attentionPart}`;
     } catch {
         el.textContent = "Here's what's happening in your pet shop today.";
@@ -163,10 +166,10 @@ async function loadDashboardStats() {
             document.getElementById('metricCards').innerHTML =
                 kpiCard('Total products', 'inventory_2', 'blue',
                     formatNumber(s.total_products ?? 0),
-                    `<span class="trend-pill up">▲ ${formatNumber(s.active_products ?? 0)}</span> active`) +
+                    `${formatNumber(s.active_products ?? 0)} active`) +
                 kpiCard('Restock needed', 'warning', 'amber',
                     formatNumber(low),
-                    low > 0 ? '<span class="trend-pill down">Needs attention</span>' : '<span class="trend-pill up">All good</span>',
+                    low > 0 ? 'At or below the reorder level' : 'Every shelf is stocked',
                     low > 0 ? 'var(--warning)' : null) +
                 kpiCard('Expiring soon', 'schedule', 'red',
                     formatNumber(expiring),
@@ -358,11 +361,16 @@ document.addEventListener('click', e => {
     dashSalesDays = Number(b.dataset.days);
     document.querySelectorAll('.dash-sales-range [data-days]').forEach(x => {
         const on = x === b;
-        x.classList.toggle('is-active', on);
+        x.classList.toggle('active', on);
         x.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     dashSalesDisplayCount = 5;
-    loadRecentSales();
+    loadRecentSales().then(() => {
+        const list = document.getElementById('recentSalesList');
+        list.classList.remove('list-changed');
+        void list.offsetWidth; // restart the fade
+        list.classList.add('list-changed');
+    });
 });
 // What a sale's payment_status is called on screen.
 const SALE_STATES = { completed: 'Completed', pending: 'Pending', voided: 'Voided', failed: 'Failed' };
@@ -524,7 +532,7 @@ async function loadRecentPOs() {
         const list = document.getElementById('recentPOList');
         const items = data.data || [];
         if (!items.length) {
-            list.innerHTML = '<div class="empty-state">No purchase orders yet</div>';
+            list.innerHTML = '<div class="empty-state">No purchase orders yet. The reorders you send appear here.</div>';
             return;
         }
         window.recentPOs = items;
@@ -566,8 +574,8 @@ async function loadLowStockAlerts() {
             ? `${formatNumber(out)} product${out === 1 ? ' is' : 's are'} out of stock and ${formatNumber(items.length - out)} ${items.length - out === 1 ? 'is' : 'are'} low. Reorder them now so the shelves are full again.`
             : `${formatNumber(items.length)} product${items.length === 1 ? ' is' : 's are'} low. Reorder before they run out.`,
             'Reorder now', "location.href='inventory.html?filter=reorder'");
-        list.innerHTML = head + items.slice(0, 5).map(p => {
-            const stock = p.stock_quantity ?? 0;
+        list.innerHTML = head + items.slice(0, 6).map(p => {
+            const stock = Number(p.stock_quantity) || 0; // the server sends '0.000'
             const reorder = p.reorder_level ?? 10;
             const fillPct = Math.min(100, Math.round((stock / Math.max(reorder, 1)) * 100));
             const barClass = stock === 0 ? 'danger' : fillPct < 30 ? 'danger' : 'warning';
@@ -580,9 +588,9 @@ async function loadLowStockAlerts() {
                     <div class="stock-bar-sub">SKU: ${escHtml(p.sku || 'N/A')} · Reorder: ${formatNumber(reorder)}</div>
                 </div>
                 <div class="stock-bar-track">
-                    <div class="stock-bar-fill ${barClass}" style="width:${Math.max(4, fillPct)}%"></div>
+                    <div class="stock-bar-fill ${barClass}" style="width:${stock > 0 ? Math.max(4, fillPct) : 0}%"></div>
                 </div>
-                <div class="stock-bar-num" style="color:${stock === 0 ? 'var(--danger)' : 'var(--warning)'}">${formatNumber(stock)}</div>
+                <div class="stock-bar-num" style="color:${stock === 0 ? 'var(--danger)' : 'var(--warning)'}">${stock > 0 ? formatNumber(stock) + ' left' : 'Sold out'}</div>
                 <span class="urg-meter" aria-hidden="true"></span>
             </div>`;
         }).join('');
@@ -625,10 +633,28 @@ async function loadCharts() {
     }
 }
 
+// The charts draw themselves once, when the page opens. A theme
+// change redraws them in place, without the movement.
+const drawnCharts = new Set();
+function chartMotion(name) {
+    const first = !drawnCharts.has(name);
+    drawnCharts.add(name);
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return first && !still ? { duration: 600, easing: 'easeOutQuart' } : false;
+}
+function chartFont(size) {
+    return { family: getComputedStyle(document.body).fontFamily, size: size || 12 };
+}
+
 function renderSalesTrendChart(data) {
     const canvas = document.getElementById('salesChart');
     if (!canvas || typeof Chart === 'undefined') return;
-    if (salesChartInstance) salesChartInstance.destroy();
+    if (salesChartInstance) { salesChartInstance.destroy(); salesChartInstance = null; }
+    // no sales at all: say so, instead of an empty grid that runs from 0 to 1
+    const none = !(Array.isArray(data) && data.some(d => Number(d.transaction_count) > 0));
+    canvas.hidden = none;
+    document.getElementById('salesChartEmpty').hidden = !none;
+    if (none) return;
     const ctx = canvas.getContext('2d');
     const theme = chartTheme();
     const items = (Array.isArray(data) ? [...data] : []).sort((a, b) =>
@@ -649,7 +675,7 @@ function renderSalesTrendChart(data) {
                 borderColor: theme.line,
                 backgroundColor: theme.fill,
                 fill: true,
-                tension: 0.2,
+                tension: 0, // straight between days: a curve would dip below the real counts
                 borderWidth: 1.75,
                 pointRadius: 0,
                 pointHoverRadius: 4,
@@ -661,11 +687,12 @@ function renderSalesTrendChart(data) {
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            animation: chartMotion('sales'),
             interaction: { mode: 'index', intersect: false },
-            plugins: { legend: { display: false } },
+            plugins: { legend: { display: false }, tooltip: { titleFont: chartFont(), bodyFont: chartFont(), displayColors: false } },
             scales: {
-                x: { ticks: { color: theme.text, font: { size: 11 }, maxTicksLimit: 8 }, grid: { display: false }, border: { display: false } },
-                y: { beginAtZero: true, ticks: { color: theme.text, font: { size: 11 }, maxTicksLimit: 6 }, grid: { color: theme.grid }, border: { display: false } }
+                x: { ticks: { color: theme.text, font: chartFont(), maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false }, border: { display: false } },
+                y: { beginAtZero: true, ticks: { color: theme.text, font: chartFont(), maxTicksLimit: 6, precision: 0 }, grid: { color: theme.grid }, border: { display: false } }
             }
         }
     });
@@ -694,10 +721,12 @@ function renderInventoryChart(categories) {
             responsive: true,
             maintainAspectRatio: false,
             cutout: '68%',
+            animation: chartMotion('category'),
             plugins: {
+                tooltip: { titleFont: chartFont(), bodyFont: chartFont() },
                 legend: {
                     position: 'bottom',
-                    labels: { color: theme.text, font: { size: 11 }, boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', padding: 12 }
+                    labels: { color: theme.text, font: chartFont(), boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', padding: 12 }
                 }
             }
         }
@@ -788,7 +817,7 @@ async function loadExpirationRisk() {
                             <div class="pei-sub">Expires ${exp ? exp.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'N/A'} · Stock: ${formatNumber(p.stock_quantity || 0)}</div>
                             ${days !== null && days <= 30 ? `<div class="pei-advice ${daysClass}">${expiryAdvice(days)}</div>` : ''}
                         </div>
-                        <div class="pei-days ${daysClass}">${days !== null ? days + ' days' : '—'}</div>
+                        <div class="pei-days ${daysClass}">${days === null ? '—' : days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days + ' days'}</div>
                         <span class="urg-meter" aria-hidden="true"></span>
                     </div>`;
                 }).join('');

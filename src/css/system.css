@@ -1967,3 +1967,73 @@ button.rp-bar-row.is-link:focus-visible { outline: 2px solid var(--primary); out
 .dark-mode .po-next.is-them { background: rgba(255,255,255,.06); color: var(--text-secondary); }
 .sp-order-facts > .po-next { margin: 2px 0 8px; }
 .dash-item .po-wait { font-size: 12px; color: var(--text-muted); text-align: right; margin-top: 4px; }
+
+/* ===========================================================================
+   FINISHING PASS (30 Dec). Same colours, same layout, same menu. This only
+   tidies details and adds a little motion; delete from here down to undo it.
+=========================================================================== */
+:root { --edge: 1px; }                              /* a finer lower edge on every button */
+
+/* Panels: the title speaks for itself, and links are full strength */
+.panel-card .panel-head h3 { white-space: nowrap; }
+.view-all { opacity: 1; color: var(--primary); }
+.rp-group { font-size: 16px; letter-spacing: -0.005em; text-transform: none; color: var(--text-primary); }
+.rp-group small { font-size: 13px; }
+
+/* Sales on the Dashboard: the range buttons sit inside the panel */
+.dash-sales-range { margin: 12px 20px 8px; }
+@media (max-width: 768px) {
+  .dash-sales-range { display: flex; flex-wrap: nowrap; margin: 12px 14px 8px; }
+  .dash-sales-range .seg-btn { flex: 1; justify-content: center; padding: 0 6px; font-size: 13px; }
+  .panel-card .panel-head { flex-wrap: wrap; row-gap: 2px; }
+}
+/* Dark mode: the chosen tab is pale blue, so its words are dark */
+:root.dark-mode .seg-btn.active, :root.dark-mode .report-tab.active, :root.dark-mode .settings-tab.active,
+:root.dark-mode .inv-view-btn.active, :root.dark-mode .rp-seg button.active,
+:root.dark-mode .inv-view-btn.active .material-symbols-outlined, :root.dark-mode .settings-tab.active .material-symbols-outlined,
+:root.dark-mode .report-tab.active .material-symbols-outlined { color: #0A2238; }
+
+/* Nothing to draw yet */
+.chart-box { position: relative; }
+.chart-none { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; color: var(--text-muted); font-size: 14px; }
+.chart-none[hidden] { display: none; }
+.chart-none strong { font-size: 17px; font-weight: 600; color: var(--text-primary); }
+.chart-none .btn-secondary { margin-top: 12px; }
+
+/* Lists: plain rows. Only what must be sold this week keeps the tint. */
+.stock-bar-item.urg, .product-expiry-item.urg { background: none; }
+.product-expiry-item.urg[style*="--urgency: 1"], .product-expiry-item.urg[style*="--urgency:1"] { background: var(--danger-bg); }
+.stock-bar-num { min-width: 62px; white-space: nowrap; }
+
+/* The alert count on the bell: the page's own lettering, no glow, no pulse */
+.notif-badge { font-family: var(--font-sans); font-variant-numeric: tabular-nums; border-radius: var(--radius-full); box-shadow: 0 0 0 2px var(--sidebar-bg, var(--brand-sky)); }
+
+/* Suppliers: a phone number stays on one line and the row fits a laptop */
+.supplier-table th, .supplier-table td { padding-left: 7px; padding-right: 7px; }
+.supplier-table th:first-child, .supplier-table td:first-child { padding-left: 14px; }
+.supplier-table td:nth-child(4), .supplier-table td:nth-child(5) { white-space: nowrap; }
+@media (min-width: 769px) {
+  .supplier-table th { white-space: normal; }
+  .supplier-table td:last-child button { display: flex; justify-content: center; width: 74px; margin: 0; }
+  .supplier-table td:last-child button + button { margin-top: 6px; }
+}
+
+/* ----- Motion. Each one answers a question: which page am I on now, how full
+   is that shelf, which list am I looking at. Nothing loops. ----- */
+@media (prefers-reduced-motion: no-preference) {
+  /* Changing page: the menu stays put and only the page beside it changes */
+  @view-transition { navigation: auto; }
+  .sidebar { view-transition-name: app-menu; }
+  .page-header { view-transition-name: page-band; }
+  ::view-transition-group(*) { animation-duration: 200ms; }
+  ::view-transition-old(root) { animation: 90ms ease both sys-fade reverse; }
+  ::view-transition-new(root) { animation: 200ms var(--ease-out) both sys-fade; }
+
+  /* Paw meters fill once, when the page opens */
+  .dash-opening .stock-bar-fill { transform-origin: left; animation: sys-fill 500ms var(--ease-out) 150ms backwards; }
+  /* Choosing a range: the new list fades in, so you can see it changed */
+  .list-changed { animation: sys-fade 200ms var(--ease-out); }
+}
+/* The Dashboard refreshes itself every 30 seconds; its figures must not rise again each time */
+.dash-opened .kpi-card { animation: none; }
+:root.dark-mode .show-more-btn { color: var(--text-primary); }
