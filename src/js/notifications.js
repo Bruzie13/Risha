@@ -94,7 +94,7 @@ function renderNotifications() {
             <div class="notif-icon ${n.type}">${getNotifIcon(n.type)}</div>
             <div class="notif-info">
                 <div class="notif-title">${escHtml(n.title)}</div>
-                <div class="notif-msg">${escHtml(n.message)}</div>
+                <div class="notif-msg">${escHtml(notifText(n.message))}</div>
                 <div class="notif-time">${formatNotifTime(n.created_at)} ${n.product_name ? '· ' + escHtml(n.product_name) : ''}</div>
             </div>
             <div class="notif-actions">

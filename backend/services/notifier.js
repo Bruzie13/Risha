@@ -1,5 +1,18 @@
 const Notification = require('../models/Notification');
 
+// Stock arrives from the database as '10.000' and a date as a full timestamp;
+// an alert says 10 and Jan 21, 2027.
+const qty = n => String(Number(n) || 0);
+function shortDate(d) {
+    const date = d instanceof Date ? d : new Date(String(d).slice(0, 10) + 'T00:00:00');
+    return isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+function expiryText(daysLeft, date) {
+    const when = daysLeft <= 0 ? 'today' : daysLeft === 1 ? 'tomorrow' : `in ${daysLeft} days`;
+    const day = shortDate(date);
+    return `expires ${when}${day ? ` (${day})` : ''}`;
+}
+
 async function notifySaleCreated(sale, userId) {
     const itemsCount = (sale.items || []).length;
     await Notification.create({
@@ -17,7 +30,7 @@ async function notifyStockAdjusted(product, oldQty, newQty, userId) {
     const direction = diff > 0 ? 'increased' : 'decreased';
     await Notification.create({
         title: 'Stock Adjusted',
-        message: `${product.name}: stock ${direction} from ${oldQty} to ${newQty}`,
+        message: `${product.name}: stock ${direction} from ${qty(oldQty)} to ${qty(newQty)}`,
         type: 'info',
         product_id: product.id,
         related_type: 'stock_adjustment',
@@ -35,7 +48,7 @@ async function notifyStockAdjusted(product, oldQty, newQty, userId) {
     } else if (newQty <= product.reorder_level) {
         await Notification.create({
             title: 'Low Stock Alert',
-            message: `${product.name} (${product.sku}) is low on stock: ${newQty} remaining (reorder at ${product.reorder_level})`,
+            message: `${product.name} (${product.sku}) is low on stock: ${qty(newQty)} left, reorder at ${qty(product.reorder_level)}`,
             type: 'low_stock',
             product_id: product.id,
             user_id: userId
@@ -46,7 +59,7 @@ async function notifyStockAdjusted(product, oldQty, newQty, userId) {
 async function notifyLowStock(product) {
     await Notification.create({
         title: 'Low Stock Alert',
-        message: `${product.name} (${product.sku}) — only ${product.stock_quantity} left, reorder at ${product.reorder_level}`,
+        message: `${product.name} (${product.sku}): ${qty(product.stock_quantity)} left, reorder at ${qty(product.reorder_level)}`,
         type: 'low_stock',
         product_id: product.id
     });
@@ -64,7 +77,7 @@ async function notifyStockout(product) {
 async function notifyExpiringSoon(product, daysLeft) {
     await Notification.create({
         title: 'Product Expiring Soon',
-        message: `${product.name} (${product.sku}) expires in ${daysLeft} day(s) on ${product.expiration_date}`,
+        message: `${product.name} (${product.sku}) ${expiryText(Number(daysLeft), product.expiration_date)}`,
         type: 'expiration',
         product_id: product.id
     });
@@ -73,7 +86,7 @@ async function notifyExpiringSoon(product, daysLeft) {
 async function notifyOverstock(product) {
     await Notification.create({
         title: 'Overstock Warning',
-        message: `${product.name} (${product.sku}) — ${product.stock_quantity} in stock exceeds max level of ${product.max_stock_level}`,
+        message: `${product.name} (${product.sku}): ${qty(product.stock_quantity)} in stock, over the maximum of ${qty(product.max_stock_level)}`,
         type: 'overstock',
         product_id: product.id
     });
@@ -130,6 +143,7 @@ async function notifyPasswordChangedByLink(userId) {
 }
 
 module.exports = {
+    expiryText,
     notifyResetLinkSent,
     notifyPasswordChangedByLink,
     notifySaleCreated,

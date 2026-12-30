@@ -907,6 +907,14 @@ function escHtml(str) {
 let notifPollInterval = null;
 let lastNotifCount = -1;
 
+// Alerts saved before 30 Dec carry a raw date and '10.000'; read them out plainly
+function notifText(message) {
+    return String(message == null ? '' : message)
+        .replace(/ in (\d+) day\(s\) on \w{3} (\w{3}) (\d{2}) (\d{4}) .*$/, (m, n, mon, d, y) => ` ${n === '0' ? 'today' : n === '1' ? 'tomorrow' : `in ${n} days`} (${mon} ${Number(d)}, ${y})`)
+        .replace(/(\d+)\.000/g, '$1')
+        .replace(' — only ', ': ');
+}
+
 function getNotifBadge() {
     return document.getElementById('notifBadge');
 }
@@ -942,15 +950,17 @@ async function refreshNotifCount() {
 /* A new alert pops up at the top right with what it says, not just a bigger
    number on the bell. The newest alert already shown is kept for the tab
    (alertsShownUpTo), so moving between pages never repeats one; the first
-   page after signing in shows the newest unread ones. The till skips this:
-   a card over the checkout would get in the way of a sale. */
-const ALERT_POP_MAX = 3;
+   page after signing in sums up what is unread. Only ever one card (Carlo,
+   30 Dec): one new alert says what it is; several are counted by kind, not
+   stacked one by one. The till skips this: a card over the checkout would
+   get in the way of a sale. */
+const ALERT_KINDS = [['stockout', 'sold out'], ['low_stock', 'running low'], ['expiration', 'expiring soon'], ['overstock', 'overstocked']];
 const ALERT_POP_MS = 8000;
 
 async function announceNewAlerts() {
     if (window.location.pathname.includes('pos.html')) return;
     try {
-        const res = await fetch(`${API_BASE}/notifications?status=unread&limit=20`, { headers: getAuthHeaders() });
+        const res = await fetch(`${API_BASE}/notifications?status=unread&limit=200`, { headers: getAuthHeaders() });
         const data = await res.json();
         const unread = (data && data.data) || [];
         if (!unread.length) return;
@@ -959,15 +969,28 @@ async function announceNewAlerts() {
         const fresh = unread.filter(n => shownUpTo === null || n.id > Number(shownUpTo));
         try { sessionStorage.setItem('alertsShownUpTo', String(Math.max(...unread.map(n => n.id), Number(shownUpTo) || 0))); } catch (e) {}
         if (!fresh.length) return;
-        fresh.slice(0, ALERT_POP_MAX).forEach(showAlertPop);
-        const more = fresh.length - ALERT_POP_MAX;
-        if (more > 0) showAlertPop({ more });
+        document.querySelectorAll('#alertPopStack .alert-pop').forEach(p => p.remove());
+        showAlertPop(fresh.length === 1 ? fresh[0] : { summary: alertSummary(fresh, shownUpTo === null ? data.total : 0) });
         if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-            new Notification(fresh[0].title, { body: fresh[0].message, icon: '/images/logo.jpeg' });
+            const s = fresh.length === 1 ? { title: fresh[0].title, text: fresh[0].message } : alertSummary(fresh);
+            new Notification(s.title, { body: s.text, icon: '/images/logo.jpeg' });
         }
     } catch (e) {
         // silent: the bell still shows the count
     }
+}
+
+// "78 alerts to check" over "37 sold out, 38 running low, 3 expiring soon"
+function alertSummary(list, total) {
+    const parts = ALERT_KINDS.map(([type, words]) => [list.filter(n => n.type === type).length, words]).filter(([n]) => n);
+    const other = list.length - parts.reduce((sum, [n]) => sum + n, 0);
+    if (other) parts.push([other, 'other']);
+    const count = Math.max(list.length, Number(total) || 0);
+    return {
+        title: `${count} ${total ? 'alerts to check' : 'new alerts'}`,
+        // more unread than were fetched: the kinds would not add up, so leave them out
+        text: count > list.length ? 'Open the list to see them' : parts.map(([n, words]) => `${n} ${words}`).join(', ')
+    };
 }
 
 function showAlertPop(n) {
@@ -983,12 +1006,13 @@ function showAlertPop(n) {
     const pop = document.createElement('div');
     pop.className = 'alert-pop';
     pop.title = 'Show the alerts';
-    pop.innerHTML = n.more
-        ? `<div class="alert-pop-body"><div class="notif-title">${n.more} more new ${n.more === 1 ? 'alert' : 'alerts'}</div>
-               <div class="notif-msg">Open the list to see them all</div></div>`
+    pop.innerHTML = n.summary
+        ? `<div class="notif-icon warning">${getNotifIcon('warning')}</div>
+           <div class="alert-pop-body"><div class="notif-title">${escHtml(n.summary.title)}</div>
+               <div class="notif-msg">${escHtml(n.summary.text)}</div></div>`
         : `<div class="notif-icon ${escHtml(n.type)}">${getNotifIcon(n.type)}</div>
            <div class="alert-pop-body"><div class="notif-title">${escHtml(n.title)}</div>
-               <div class="notif-msg">${escHtml(n.message)}</div></div>`;
+               <div class="notif-msg">${escHtml(notifText(n.message))}</div></div>`;
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'alert-pop-close';
@@ -1051,6 +1075,9 @@ function placeNotifDropdown() {
 }
 window.addEventListener('resize', placeNotifDropdown);
 
+// the bell's list is a short look at the newest; the Notifications page has the rest
+const NOTIF_LIST_MAX = 5;
+
 async function openNotifDropdown(anchor) {
     if (anchor) notifAnchor = anchor;
     const existing = document.getElementById('notifDropdown');
@@ -1060,7 +1087,7 @@ async function openNotifDropdown(anchor) {
     }
 
     try {
-        const res = await fetch(`${API_BASE}/notifications?limit=15`, { headers: getAuthHeaders() });
+        const res = await fetch(`${API_BASE}/notifications?limit=${NOTIF_LIST_MAX}`, { headers: getAuthHeaders() });
         const data = await res.json();
         const notifs = data.data || [];
 
@@ -1083,14 +1110,14 @@ async function openNotifDropdown(anchor) {
                             <div class="notif-icon ${n.type}">${getNotifIcon(n.type)}</div>
                             <div class="notif-content">
                                 <div class="notif-title">${escHtml(n.title)}</div>
-                                <div class="notif-msg">${escHtml(n.message)}</div>
+                                <div class="notif-msg">${escHtml(notifText(n.message))}</div>
                                 <div class="notif-time">${formatNotifTime(n.created_at)}</div>
                             </div>
                         </div>
                     `).join('')}
             </div>
             <div class="notif-dropdown-footer">
-                <a href="notifications.html" onclick="closeNotifDropdown()">View all notifications →</a>
+                <a href="notifications.html" onclick="closeNotifDropdown()">${(Number(data.total) || 0) > notifs.length ? `See all ${Number(data.total)} notifications →` : 'View all notifications →'}</a>
             </div>
         `;
         document.body.appendChild(dropdown);
@@ -1172,7 +1199,7 @@ async function openNotifDetails(id) {
     document.getElementById('notifDropdown')?.remove();
     const tone = d.type === 'stockout' || d.type === 'expiration' ? 'danger' : d.type === 'low_stock' || d.type === 'overstock' ? 'warning' : 'primary';
     const iconName = { low_stock: 'inventory_2', stockout: 'remove_shopping_cart', expiration: 'schedule', overstock: 'stacks', reorder: 'local_shipping', info: 'notifications' }[d.type] || 'notifications';
-    const { overlay, dialog } = buildDialogShell('confirmDialogOverlay', tone, iconName, escHtml(d.title), escHtml(d.message || ''));
+    const { overlay, dialog } = buildDialogShell('confirmDialogOverlay', tone, iconName, escHtml(d.title), escHtml(notifText(d.message)));
     dialog.classList.add('notif-detail-dialog');
     const rows = (d.rows || []).map(([k, v]) => `<div class="notif-detail-row"><span>${escHtml(k)}</span><span>${escHtml(v)}</span></div>`).join('');
     const items = (d.items || []).length ? `<div class="notif-detail-items"><b>Items</b><ul>${d.items.map(i => `<li>${escHtml(i)}</li>`).join('')}</ul></div>` : '';
