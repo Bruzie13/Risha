@@ -24,4 +24,19 @@ async function withRetry(fn, attempts = 3, sleep = ms => new Promise(r => setTim
     throw lastErr;
 }
 
-module.exports = { isTransient, withRetry, TRANSIENT };
+/* Is this statement only a read? pool.query is used for writes too (cash in
+   and out of the till, messages, offers). A write must never be sent again:
+   when the connection drops after the database has saved the row but before
+   the answer comes back, a second try saves it twice. So only statements
+   that start with a read keyword are retried; anything else, or anything we
+   cannot tell, runs once. `sql` is the first argument of pool.query: a string,
+   or an options object carrying it as `sql`. */
+const READ_ONLY = /^(SELECT|SHOW|DESCRIBE|DESC|EXPLAIN)\b/i;
+function isReadOnlySql(sql) {
+    const text = typeof sql === 'string' ? sql : (sql && typeof sql.sql === 'string' ? sql.sql : '');
+    const start = text
+        .replace(/^(\s+|\/\*[\s\S]*?\*\/|--[^\n]*\n|#[^\n]*\n|\()+/, '');
+    return READ_ONLY.test(start);
+}
+
+module.exports = { isTransient, withRetry, isReadOnlySql, TRANSIENT };

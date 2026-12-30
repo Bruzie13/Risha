@@ -1,6 +1,25 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { isTransient, withRetry } = require('../utils/dbRetry');
+const { isTransient, withRetry, isReadOnlySql } = require('../utils/dbRetry');
+
+test('isReadOnlySql allows retrying reads', () => {
+    assert.equal(isReadOnlySql('SELECT 1'), true);
+    assert.equal(isReadOnlySql('\n   select id FROM sales WHERE id = ?'), true);
+    assert.equal(isReadOnlySql('/* totals */ SELECT SUM(x) FROM t'), true);
+    assert.equal(isReadOnlySql('(SELECT 1) UNION (SELECT 2)'), true);
+    assert.equal(isReadOnlySql({ sql: 'SHOW TABLES' }), true);
+});
+
+test('isReadOnlySql never lets a write be retried', () => {
+    assert.equal(isReadOnlySql('INSERT INTO till_cash_moves (amount) VALUES (?)'), false);
+    assert.equal(isReadOnlySql('  UPDATE sales SET x = 1'), false);
+    assert.equal(isReadOnlySql('DELETE FROM price_proposals WHERE id = ?'), false);
+    assert.equal(isReadOnlySql('/* SELECT */ DELETE FROM t'), false);
+    assert.equal(isReadOnlySql('WITH x AS (SELECT 1) UPDATE t SET y = 1'), false);
+    assert.equal(isReadOnlySql('SELECTED_TABLE'), false);
+    assert.equal(isReadOnlySql(undefined), false);
+    assert.equal(isReadOnlySql({}), false);
+});
 
 test('isTransient flags dropped-connection error codes', () => {
     assert.equal(isTransient({ code: 'ETIMEDOUT' }), true);

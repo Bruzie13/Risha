@@ -155,9 +155,13 @@ app.get('/api/backup', backupAuth.authenticateToken, backupAuth.authorizeRole('a
     }
 });
 
+/* Every migration below that borrows a connection hands it back in `finally`.
+   Released only on success, a failed CREATE or ALTER kept it for good, and the
+   pool has ten. */
 async function ensureOpsTables() {
+    let conn;
     try {
-        const conn = await pool.getConnection();
+        conn = await pool.getConnection();
         // sales.payment_status gains 'voided' (safe to re-run)
         await conn.execute(
             "ALTER TABLE sales MODIFY payment_status ENUM('pending','completed','failed','voided') DEFAULT 'completed'");
@@ -173,10 +177,11 @@ async function ensureOpsTables() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             )`);
-        conn.release();
         console.log('[DB] ops tables ready (voided status, cash_reconciliations)');
     } catch (e) {
         console.error('[DB] ops table migration error:', e.message);
+    } finally {
+        if (conn) conn.release();
     }
 }
 
@@ -278,8 +283,9 @@ async function ensureAccountRoles() {
 }
 
 async function ensureTillTables() {
+    let conn;
     try {
-        const conn = await pool.getConnection();
+        conn = await pool.getConnection();
         // The cash each cashier's drawer starts the day with.
         await conn.execute(`
             CREATE TABLE IF NOT EXISTS till_openings (
@@ -343,10 +349,11 @@ async function ensureTillTables() {
         // A cashier's request for a manager to void a sale.
         try { await conn.execute('ALTER TABLE sales ADD COLUMN void_requested_at DATETIME NULL'); } catch (e) { /* column exists */ }
         try { await conn.execute('ALTER TABLE sales ADD COLUMN void_request_reason VARCHAR(300) NULL'); } catch (e) { /* column exists */ }
-        conn.release();
         console.log('[DB] till tables ready (opening cash, per-cashier counts, cash in and out, void requests)');
     } catch (e) {
         console.error('[DB] till migration error:', e.message);
+    } finally {
+        if (conn) conn.release();
     }
 }
 
@@ -366,8 +373,9 @@ async function ensureTrashColumns() {
 }
 
 async function ensureSupplyTables() {
+    let conn;
     try {
-        const conn = await pool.getConnection();
+        conn = await pool.getConnection();
         const add = async sql => { try { await conn.execute(sql); } catch (e) { /* already there */ } };
         // What the supplier tells the shop about an order, in place of the old
         // live location link: when it will arrive, what is actually coming,
@@ -417,16 +425,18 @@ async function ensureSupplyTables() {
         // the shop and its suppliers.
         await conn.execute(
             "INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES ('payment_tracking_since', DATE_FORMAT(CONVERT_TZ(NOW(),'+00:00','+08:00'), '%Y-%m-%d'))");
-        conn.release();
         console.log('[DB] supplier portal tables ready (promises, confirmed quantities, payments, notes, price proposals)');
     } catch (e) {
         console.error('[DB] supplier portal migration error:', e.message);
+    } finally {
+        if (conn) conn.release();
     }
 }
 
 async function ensureEmailCodesTable() {
+    let conn;
     try {
-        const conn = await pool.getConnection();
+        conn = await pool.getConnection();
         // One pending code per address — requesting a new one replaces the old.
         await conn.execute(`
             CREATE TABLE IF NOT EXISTS email_verification_codes (
@@ -438,16 +448,18 @@ async function ensureEmailCodesTable() {
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
         `);
-        conn.release();
         console.log('[DB] email verification codes table ready');
     } catch (e) {
         console.error('[DB] email codes migration error:', e.message);
+    } finally {
+        if (conn) conn.release();
     }
 }
 
 async function ensureEmailLogsTable() {
+    let conn;
     try {
-        const conn = await pool.getConnection();
+        conn = await pool.getConnection();
         await conn.execute(`
             CREATE TABLE IF NOT EXISTS email_logs (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -520,10 +532,11 @@ async function ensureEmailLogsTable() {
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             )
         `);
-        conn.release();
         console.log('[Email] email_logs and app_settings tables ready');
     } catch (e) {
         console.error('[Email] Table init error:', e.message);
+    } finally {
+        if (conn) conn.release();
     }
 }
 
@@ -587,17 +600,17 @@ const TRACKING_ID_RE = /^[a-f0-9]{64}$/;
 app.get('/track/:trackingId.gif', rateLimitTracking, async (req, res) => {
     const { trackingId } = req.params;
     try {
-        const conn = await pool.getConnection();
         // Mail scanners (Gmail especially) prefetch images seconds after
         // delivery — an "open" in the first minute is a robot, not a reader.
-        await conn.execute(
+        // pool.execute hands the connection back even when the query fails;
+        // a borrowed one released only on success leaked on every error.
+        await pool.execute(
             `UPDATE email_logs
              SET opened_at = IF(created_at < NOW() - INTERVAL 60 SECOND, COALESCE(opened_at, NOW()), opened_at),
                  opened_count = opened_count + 1
              WHERE tracking_id = ?`,
             [trackingId]
         );
-        conn.release();
     } catch (e) {}
     res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, no-cache, must-revalidate', 'Pragma': 'no-cache' });
     res.send(TRACKING_PIXEL);
@@ -610,8 +623,7 @@ app.get('/track/:trackingId.gif', rateLimitTracking, async (req, res) => {
 // follow GETs but don't execute JavaScript, so a bare GET no longer counts.
 app.post('/track/confirm/:trackingId', rateLimitTracking, async (req, res) => {
     try {
-        const conn = await pool.getConnection();
-        await conn.execute(
+        await pool.execute(
             `UPDATE email_logs
              SET opened_at = COALESCE(opened_at, NOW()),
                  clicked_at = COALESCE(clicked_at, NOW()),
@@ -619,7 +631,6 @@ app.post('/track/confirm/:trackingId', rateLimitTracking, async (req, res) => {
              WHERE tracking_id = ?`,
             [req.params.trackingId]
         );
-        conn.release();
     } catch (e) {}
     res.json({ ok: true });
 });
@@ -635,13 +646,11 @@ app.get('/track/click/:trackingId', rateLimitTracking, async (req, res) => {
     }
     let known = false;
     try {
-        const conn = await pool.getConnection();
-        const [rows] = await conn.execute(
+        const [rows] = await pool.execute(
             'SELECT id FROM email_logs WHERE tracking_id = ? LIMIT 1',
             [trackingId]
         );
         known = rows.length > 0;
-        conn.release();
     } catch (e) {}
     res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.send(`<!DOCTYPE html>
@@ -683,12 +692,10 @@ app.get('/track/click/:trackingId', rateLimitTracking, async (req, res) => {
 const { authenticateToken } = require('./middleware/auth');
 app.get('/api/email-logs/:supplierId', authenticateToken, async (req, res) => {
     try {
-        const conn = await pool.getConnection();
-        const [rows] = await conn.execute(
+        const [rows] = await pool.execute(
             'SELECT * FROM email_logs WHERE supplier_id = ? ORDER BY created_at DESC LIMIT 50',
             [req.params.supplierId]
         );
-        conn.release();
         res.json({ success: true, data: rows });
     } catch (e) {
         res.json({ success: true, data: [] });
@@ -722,8 +729,9 @@ app.post('/api/notifications/check-alerts', authenticateToken, async (req, res) 
 /* UAT part 4 (3 Nov): a supplier's status, taking back an offer or a price,
    and products a supplier offers that the shop does not sell yet. */
 async function ensureSupplierOffers() {
+    let conn;
     try {
-        const conn = await pool.getConnection();
+        conn = await pool.getConnection();
         const add = async sql => { try { await conn.execute(sql); } catch (e) { /* already there */ } };
         // Active, Inactive, On vacation or Deactivated. Separate from is_active,
         // which is FALSE only for a supplier moved to the Trash.
@@ -760,10 +768,11 @@ async function ensureSupplierOffers() {
                 INDEX idx_po_offers_supplier (supplier_id, status),
                 INDEX idx_po_offers_status (status)
             )`);
-        conn.release();
         console.log('[DB] supplier status, cancelled offers and new-product offers ready');
     } catch (e) {
         console.error('[DB] supplier offers migration error:', e.message);
+    } finally {
+        if (conn) conn.release();
     }
 }
 

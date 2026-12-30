@@ -23,14 +23,18 @@ const pool = mysql.createPool({
     ssl: process.env.DB_SSL === 'true' || process.env.MYSQLSSL === 'true' ? { rejectUnauthorized: false } : undefined
 });
 
-const { withRetry } = require('../utils/dbRetry');
+const { withRetry, isReadOnlySql } = require('../utils/dbRetry');
 
 // Retry connection acquisition (side-effect free) transparently.
 const rawGetConnection = pool.getConnection.bind(pool);
 pool.getConnection = () => withRetry(() => rawGetConnection());
 
-// pool.query is only used for read-only analytics here, so retrying is safe.
+// pool.query carries writes as well as reads (till cash moves, messages,
+// offers), so only reads are retried: a write retried after a dropped
+// connection can be saved twice. See isReadOnlySql in utils/dbRetry.js.
 const rawQuery = pool.query.bind(pool);
-pool.query = (...args) => withRetry(() => rawQuery(...args));
+pool.query = (...args) => isReadOnlySql(args[0])
+    ? withRetry(() => rawQuery(...args))
+    : rawQuery(...args);
 
 module.exports = pool;
