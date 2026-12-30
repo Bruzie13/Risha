@@ -532,7 +532,9 @@ async function loadRecentPOs() {
         const list = document.getElementById('recentPOList');
         const items = data.data || [];
         if (!items.length) {
-            list.innerHTML = '<div class="empty-state">No purchase orders yet. The reorders you send appear here.</div>';
+            list.innerHTML = `<div class="panel-none"><span class="material-symbols-outlined" aria-hidden="true">local_shipping</span>
+                <strong>No purchase orders yet</strong><span>The reorders you send appear here.</span>
+                ${canManage() ? '<a href="inventory.html" class="btn-secondary">Go to Inventory</a>' : ''}</div>`;
             return;
         }
         window.recentPOs = items;
@@ -698,6 +700,26 @@ function renderSalesTrendChart(data) {
     });
 }
 
+/* The number of products, in the middle of the ring */
+const ringTotal = {
+    id: 'ringTotal',
+    afterDatasetsDraw(chart) {
+        const arc = chart.getDatasetMeta(0).data[0];
+        const total = chart.options.plugins.ringTotal?.total;
+        if (!arc || !total) return;
+        const { ctx } = chart, theme = chartTheme(), family = getComputedStyle(document.body).fontFamily;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim() || theme.text;
+        ctx.font = `700 30px ${family}`;
+        ctx.fillText(total.toLocaleString(), arc.x, arc.y + 5);
+        ctx.fillStyle = theme.text;
+        ctx.font = `500 13px ${family}`;
+        ctx.fillText(total === 1 ? 'product' : 'products', arc.x, arc.y + 25);
+        ctx.restore();
+    }
+};
+
 function renderInventoryChart(categories) {
     const canvas = document.getElementById('categoryChart');
     if (!canvas || typeof Chart === 'undefined') return;
@@ -707,6 +729,7 @@ function renderInventoryChart(categories) {
     const items = Array.isArray(categories) && categories.length ? categories : [{ label: 'No data', value: 1 }];
     categoryChartInstance = new Chart(ctx, {
         type: 'doughnut',
+        plugins: [ringTotal],
         data: {
             labels: items.map(c => c.label || c.name || 'N/A'),
             datasets: [{
@@ -723,6 +746,7 @@ function renderInventoryChart(categories) {
             cutout: '68%',
             animation: chartMotion('category'),
             plugins: {
+                ringTotal: { total: Array.isArray(categories) ? categories.reduce((n, c) => n + Number(c.value || c.count || 0), 0) : 0 },
                 tooltip: { titleFont: chartFont(), bodyFont: chartFont() },
                 legend: {
                     position: 'bottom',

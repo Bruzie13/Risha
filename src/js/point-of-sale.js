@@ -124,7 +124,7 @@ function displaySales(sales) {
             <td>${escHtml(s.staff_name || 'N/A')}</td>
             <td>${s.item_count || 0}</td>
             <td>${formatCurrency(parseFloat(s.final_amount ?? s.total_amount ?? 0))}</td>
-            <td>${escHtml(s.payment_method || 'N/A')}</td>
+            <td style="text-transform:capitalize">${escHtml(s.payment_method || 'N/A')}</td>
             <td>${saleStatusBadge(s)}</td>
             <td>
                 <div class="row-actions">

@@ -1729,3 +1729,31 @@ function printReceiptPaper(title, css, bodyHtml) {
     frame.contentWindow.onload = go;
     setTimeout(go, 350);    // a written document does not always fire onload
 }
+
+/* The chosen tab slides from the old choice to the new one, so the eye follows
+   it. One copy of the coloured tab moves underneath; the buttons themselves and
+   their click handlers are left alone. */
+document.addEventListener('click', e => {
+    const btn = e.target.closest?.('.seg-btn, .report-tab, .settings-tab, .inv-view-btn, .rp-seg button');
+    const box = btn?.parentElement;
+    if (!box || btn.classList.contains('active') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const was = [...box.children].find(b => b.classList.contains('active'));
+    if (!was) return;
+    const place = el => ({ left: el.offsetLeft + 'px', top: el.offsetTop + 'px', width: el.offsetWidth + 'px', height: el.offsetHeight + 'px' });
+    const old = getComputedStyle(was);
+    const look = { background: old.backgroundColor, borderRadius: old.borderRadius, boxShadow: old.boxShadow };
+    // after the page's own handler has moved the "active" class
+    requestAnimationFrame(() => {
+        if (!btn.isConnected || !btn.classList.contains('active') || !was.isConnected) return;
+        box.querySelector(':scope > .seg-ghost')?.remove();
+        box.classList.add('seg-sliding');
+        const ghost = document.createElement('span');
+        ghost.className = 'seg-ghost';
+        ghost.setAttribute('aria-hidden', 'true');
+        Object.assign(ghost.style, look);
+        box.appendChild(ghost);
+        const done = () => { if (ghost.isConnected) { ghost.remove(); box.classList.remove('seg-sliding'); } };
+        const move = ghost.animate([place(was), place(btn)], { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' });
+        move.onfinish = move.oncancel = done;
+    });
+}, true);
